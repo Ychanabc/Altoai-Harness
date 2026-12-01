@@ -251,9 +251,11 @@ export interface SessionInputResolver {
   requestDraftInitialization(binding: SessionBinding, options: DraftInitializationOptions): DraftInitializationResult
 }
 
-/** Initial text for a target Session; attachments remain under their existing owner. */
+/** Initial text and optional files for a target Session. */
 export interface DraftInitializationOptions {
   readonly prompt?: string
+  /** Browser files to stage as draft attachments when the initialization is applied. */
+  readonly attachments?: readonly File[]
   /** `true` acts as `whenDraftExists: 'replace'`; ignored when `whenDraftExists` is set. */
   readonly clearPreviousDraft?: boolean
   /**

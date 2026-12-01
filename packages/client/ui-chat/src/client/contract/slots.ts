@@ -242,8 +242,8 @@ export interface ChatNodeOwnerProps {
   openFile: (path: string, options?: OpenFileOptions) => void
   inspectCall: ((callId: ToolCallId) => void) | undefined
   forkAt: (seq: number) => void
-  /** Rewind before a sent user message and place its text back into the composer. */
-  recallMessage?: ((seq: number, text: string) => Promise<void>) | undefined
+  /** Rewind before a sent user message and place its text and attachments back into the composer. */
+  recallMessage?: ((seq: number, text: string, attachments?: readonly UserContentAttachment[]) => Promise<void>) | undefined
   /** Rewind before a sent user message and immediately submit edited text. */
   editMessage?: ((seq: number, text: string, attachments?: readonly UserContentAttachment[]) => Promise<void>) | undefined
   /** Session-authorized image loader supplied by the Chat view. */
@@ -363,8 +363,8 @@ export interface ChatViewInjected {
     read: () => ChatScrollPosition | null
   }
   forkAt: (seq: number) => void
-  /** Rewind before a sent user message and place its text back into the composer. */
-  recallMessage?: ((seq: number, text: string) => Promise<void>) | undefined
+  /** Rewind before a sent user message and place its text and attachments back into the composer. */
+  recallMessage?: ((seq: number, text: string, attachments?: readonly UserContentAttachment[]) => Promise<void>) | undefined
   /** Rewind before a sent user message and immediately submit edited text. */
   editMessage?: ((seq: number, text: string, attachments?: readonly UserContentAttachment[]) => Promise<void>) | undefined
 }

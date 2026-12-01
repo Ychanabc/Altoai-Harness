@@ -23,6 +23,7 @@ import type {
 import type { ComposerKeyboard } from '../contract/draft-editor.ts'
 import type { ComposerBlocks } from '../contract/composer-blocks.ts'
 import type { InputSubmitMode } from '../contract/composer-submission.ts'
+import type { ComposerAttachment } from '../contract/slots.ts'
 import type { PopupDismissFace } from './facade.ts'
 import { SessionInputShell } from './facade.ts'
 import { reportMessageSubmission } from './submission-analytics.ts'
@@ -51,7 +52,9 @@ interface ConversationAttachmentFace {
     accept?: () => void,
   ): Promise<SubmitOutcome>
   serializeDraftAttachments(attachmentIds: readonly DraftAttachmentId[]): Promise<DraftAttachmentSerializationResult>
+  createDrafts(sessionId: SessionId, files: readonly File[], uploadImages: boolean): readonly ComposerAttachment[]
   releaseDraftAttachment(id: DraftAttachmentId): void
+  releaseDraftAttachments(attachments: readonly ComposerAttachment[]): void
 }
 
 declare module '@deepseek-ai/dsh-api-session-controller/client' {
@@ -139,7 +142,25 @@ export class InputHub implements SessionInputResolver {
     if (this.sessions().binding(binding.sessionId) !== binding) {
       throw new Error('conversation.input.requestDraftInitialization requires a retained Session binding')
     }
-    return this.shellFor(binding).requestDraftInitialization(options)
+    const shell = this.shellFor(binding)
+    const result = shell.requestDraftInitialization(options)
+    if (result !== 'applied' || options.attachments === undefined || options.attachments.length === 0) {
+      return result
+    }
+    const conversation = this.conversation()
+    const whenDraftExists = options.whenDraftExists ?? (options.clearPreviousDraft === true ? 'replace' : 'keep')
+    if (whenDraftExists === 'replace') {
+      for (const id of [...shell.snapshot.attachmentIds]) {
+        if (shell.removeAttachment(id)) conversation.releaseDraftAttachment(id)
+      }
+    }
+    const ordinary = binding.session.getSnapshot().subagent === null
+    const drafts = conversation.createDrafts(binding.sessionId, options.attachments, ordinary)
+    if (!shell.addAttachments(drafts.map(draft => draft.id))) {
+      conversation.releaseDraftAttachments(drafts)
+      return 'blocked'
+    }
+    return 'applied'
   }
 
   /**

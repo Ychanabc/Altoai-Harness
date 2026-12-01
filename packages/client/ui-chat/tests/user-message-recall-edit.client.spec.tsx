@@ -2,10 +2,11 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { brandString } from '@deepseek-ai/dsh-brand'
+import type { ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
 import type { MessageId } from '@deepseek-ai/dsh-llm/types'
 import { SessionSeq, type SessionId } from '@deepseek-ai/dsh-session/types'
 import type { SessionSnapshot } from '@deepseek-ai/dsh-api-session-controller/client'
-import type { ChatNode, ChatNodeViewProps, UserMessageNode } from '@deepseek-ai/dsh-client-ui-chat/client'
+import type { ChatNode, ChatNodeViewProps, UserContentAttachment, UserMessageNode } from '@deepseek-ai/dsh-client-ui-chat/client'
 import { allowAllAccess, bindSnapshotSelector, makeTranslate } from '@deepseek-ai/dsh-client-test-runtime'
 import { en as commonEn } from '@deepseek-ai/dsh-client-locale/src/locales/en.ts'
 import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
@@ -20,13 +21,13 @@ afterEach(() => {
 
 const SID = brandString<SessionId>('s1')
 
-function makeUserNode(text: string, seq = 5): ChatNode<'user'> {
+function makeUserNode(text: string, seq = 5, content?: UserMessageNode['content']): ChatNode<'user'> {
   const data: UserMessageNode = {
     kind: 'user',
     messageId: brandString<MessageId>('m1'),
     seq: SessionSeq(seq),
     time: 1_700_000_000_000,
-    content: [{ type: 'text', text }],
+    content: content ?? [{ type: 'text', text }],
     source: { kind: 'user' },
   }
   return {
@@ -66,10 +67,11 @@ function makeSessionSnapshot(overrides: Partial<SessionSnapshot> = {}): SessionS
 function renderUserMessage(options: {
   text?: string
   seq?: number
+  content?: UserMessageNode['content']
   subagent?: SessionSnapshot['subagent']
   rewindAllowed?: boolean
-  recallMessage?: (seq: number, text: string) => Promise<void>
-  editMessage?: (seq: number, text: string) => Promise<void>
+  recallMessage?: (seq: number, text: string, attachments?: readonly UserContentAttachment[]) => Promise<void>
+  editMessage?: (seq: number, text: string, attachments?: readonly UserContentAttachment[]) => Promise<void>
 } = {}) {
   const t = makeTranslate({ ...commonEn, ...en }) as ChatNodeViewProps<'user'>['t']
   const sessionStore = createSnapshotStore(makeSessionSnapshot({
@@ -94,7 +96,7 @@ function renderUserMessage(options: {
     )
   }
   const props = {
-    node: makeUserNode(options.text ?? 'Hello world', options.seq ?? 5),
+    node: makeUserNode(options.text ?? 'Hello world', options.seq ?? 5, options.content),
     openFile: vi.fn(),
     inspectCall: undefined,
     forkAt: vi.fn(),
@@ -119,7 +121,51 @@ describe('UserMessageNodeView recall & inline edit actions', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Recall' }))
 
     await waitFor(() => {
-      expect(recallMessage).toHaveBeenCalledExactlyOnceWith(7, 'Original prompt')
+      expect(recallMessage).toHaveBeenCalledExactlyOnceWith(7, 'Original prompt', [])
+    })
+  })
+
+  it('passes durable image attachments when recalling a message with text and images or images only', async () => {
+    const attachment: ImageAttachmentRef = {
+      attachmentId: 'att-img-1' as ImageAttachmentRef['attachmentId'],
+      mediaType: 'image/png',
+      bytes: 128,
+      width: 64,
+      height: 64,
+      name: 'shot.png',
+    }
+    const recallMessage = vi.fn(() => Promise.resolve())
+    renderUserMessage({
+      seq: 11,
+      content: [
+        { type: 'image', attachment },
+        { type: 'text', text: 'Look at this' },
+      ],
+      recallMessage,
+    })
+
+    fireEvent.click(screen.getByRole('button', { name: 'Recall' }))
+
+    await waitFor(() => {
+      expect(recallMessage).toHaveBeenCalledExactlyOnceWith(11, 'Look at this', [
+        { type: 'image', image: { attachment } },
+      ])
+    })
+
+    cleanup()
+    recallMessage.mockClear()
+    renderUserMessage({
+      seq: 12,
+      content: [{ type: 'image', attachment }],
+      recallMessage,
+    })
+
+    fireEvent.click(screen.getByRole('button', { name: 'Recall' }))
+
+    await waitFor(() => {
+      expect(recallMessage).toHaveBeenCalledExactlyOnceWith(12, '', [
+        { type: 'image', image: { attachment } },
+      ])
     })
   })
 

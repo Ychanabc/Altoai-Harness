@@ -78,6 +78,22 @@ export const CHAT_NODE_INJECT: ChatNodeInjected = {
   },
 }
 
+/** Decode canonical base64 image bytes into an ArrayBuffer-backed Uint8Array for File construction. */
+function decodeBase64Bytes(base64: string): Uint8Array<ArrayBuffer> {
+  const binary = atob(base64)
+  const bytes = new Uint8Array(new ArrayBuffer(binary.length))
+  for (let index = 0; index < binary.length; index += 1) {
+    bytes[index] = binary.charCodeAt(index)
+  }
+  return bytes
+}
+
+/** Synthesize a readable fallback filename for unnamed durable images restored into the composer. */
+function defaultImageFileName(mediaType: ImageAttachmentRef['mediaType'], index: number): string {
+  const extension = mediaType === 'image/jpeg' ? 'jpg' : mediaType.slice('image/'.length)
+  return `image-${index + 1}.${extension}`
+}
+
 /** Services required by the Chat target and its presentation registrations. */
 export const inject = [
   'slots', 'sessions', 'uiWorkspace', 'uiSession', 'uiConversation', 'locale',
@@ -331,16 +347,31 @@ export function apply(ctx: Context): void {
                 // Fork or child-title failure leaves the source view unchanged.
               })
           },
-          recallMessage: async (seq, text) => {
+          recallMessage: async (seq, text, attachments) => {
             if (binding.session.getSnapshot().subagent !== null) return
+            const imageFiles: File[] = []
+            if (attachments !== undefined) {
+              for (const item of attachments) {
+                if (item.type !== 'image' || !('attachment' in item.image)) continue
+                const loaded = await ctx.remote.session.attachment({ sessionId, attachment: item.image.attachment })
+                if (loaded.ok) {
+                  const { mediaType, name } = loaded.value.attachment
+                  const fileName = name !== undefined && name !== ''
+                    ? name
+                    : defaultImageFileName(mediaType, imageFiles.length)
+                  imageFiles.push(new File([decodeBase64Bytes(loaded.value.data)], fileName, { type: mediaType }))
+                }
+              }
+            }
             const nextId = await ctx.sessions.rewind({ sessionId, beforeSeq: seq })
             ctx.uiWorkspace.openSession(nextId)
-            if (text.trim() !== '') {
+            if (text.trim() !== '' || imageFiles.length > 0) {
               const nextBinding = ctx.sessions.binding(nextId)
               const conversation = ctx.get('conversation')
               if (nextBinding !== undefined && conversation !== undefined) {
                 conversation.input.requestDraftInitialization(nextBinding, {
                   prompt: text,
+                  ...(imageFiles.length === 0 ? {} : { attachments: imageFiles }),
                   whenDraftExists: 'replace',
                 })
               }

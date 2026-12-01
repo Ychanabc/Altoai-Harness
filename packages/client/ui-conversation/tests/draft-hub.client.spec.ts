@@ -309,3 +309,55 @@ it('unsubscribes the lexicon and refuses the old binding after Session disposal'
   expect(b.shell.requestDraftInitialization({ prompt: 'late edit', clearPreviousDraft: true })).toBe('blocked')
   expect(() => b.hub.requestDraftInitialization(b.binding, { prompt: 'late edit' })).toThrow('retained Session binding')
 })
+
+it('stages draft attachments alongside text during requestDraftInitialization and replaces old attachments on replace', async () => {
+  const b = await fixture({ text: '', references: [] })
+  const released: string[] = []
+  let seq = 0
+  const createDrafts = vi.fn((_sessionId: SessionId, files: readonly File[], _uploadImages: boolean) => files.map(file => ({
+    kind: 'image' as const,
+    id: `draft-${++seq}` as import('../src/client/contract/input.ts').DraftAttachmentId,
+    previewUrl: `blob:test/${seq}`,
+    file,
+  })))
+  const releaseDraftAttachment = vi.fn((id: import('../src/client/contract/input.ts').DraftAttachmentId) => {
+    released.push(id)
+  })
+  const releaseDraftAttachments = vi.fn((drafts: readonly { id: string }[]) => {
+    for (const draft of drafts) released.push(draft.id)
+  })
+  b.ctx.provide('conversation', {
+    createDrafts,
+    releaseDraftAttachment,
+    releaseDraftAttachments,
+  } as unknown as import('../src/client/service.ts').IConversation)
+
+  const firstImage = new File([Uint8Array.of(1, 2, 3)], 'first.png', { type: 'image/png' })
+  expect(b.hub.requestDraftInitialization(b.binding, {
+    prompt: 'with photo',
+    attachments: [firstImage],
+    whenDraftExists: 'replace',
+  })).toBe('applied')
+  expect(b.shell.draftSnapshot).toEqual({ text: 'with photo', references: [] })
+  expect(b.shell.snapshot.attachmentIds).toEqual(['draft-1'])
+  expect(createDrafts).toHaveBeenCalledWith(b.id, [firstImage], true)
+
+  // Keeping an existing draft leaves both text and attachments untouched.
+  const ignoredImage = new File([Uint8Array.of(4)], 'ignored.png', { type: 'image/png' })
+  expect(b.hub.requestDraftInitialization(b.binding, {
+    attachments: [ignoredImage],
+    whenDraftExists: 'keep',
+  })).toBe('preserved')
+  expect(b.shell.snapshot.attachmentIds).toEqual(['draft-1'])
+
+  // Replacing with an image-only recall clears text, releases prior attachments, and attaches the new image.
+  const secondImage = new File([Uint8Array.of(5, 6)], 'second.png', { type: 'image/png' })
+  expect(b.hub.requestDraftInitialization(b.binding, {
+    prompt: '',
+    attachments: [secondImage],
+    whenDraftExists: 'replace',
+  })).toBe('applied')
+  expect(b.shell.draftSnapshot).toEqual({ text: '', references: [] })
+  expect(b.shell.snapshot.attachmentIds).toEqual(['draft-2'])
+  expect(released).toEqual(['draft-1'])
+})

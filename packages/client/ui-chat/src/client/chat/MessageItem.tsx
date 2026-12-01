@@ -392,7 +392,7 @@ export const UserMessageNodeView = memo(function UserMessageNodeView({
     if (busy !== null || recallMessage === undefined) return
     setBusy('recall')
     setActionError(null)
-    void recallMessage(data.seq, text).then(
+    void recallMessage(data.seq, text, parts.attachments).then(
       () => {
         setBusy(null)
       },
@@ -402,7 +402,7 @@ export const UserMessageNodeView = memo(function UserMessageNodeView({
         setActionError(message)
       },
     )
-  }, [busy, recallMessage, data.seq, t])
+  }, [busy, recallMessage, data.seq, parts.attachments, t])
 
   if (editing) {
     const canSave = busy === null && (draft.trim() !== '' || hasDurableImages)

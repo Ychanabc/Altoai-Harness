@@ -316,18 +316,19 @@ export class SessionInputShell implements SessionInput {
    */
   requestDraftInitialization(options: DraftInitializationOptions): DraftInitializationResult {
     if (this.draftInitializationBlocked()) return 'blocked'
+    const hasAttachments = (options.attachments?.length ?? 0) > 0
     const whenDraftExists = options.whenDraftExists ?? (options.clearPreviousDraft === true ? 'replace' : 'keep')
     if (whenDraftExists === 'replace') {
       this.setDraft(options.prompt ?? '')
       return 'applied'
     }
-    if (options.prompt === undefined) return 'preserved'
+    if (options.prompt === undefined && !hasAttachments) return 'preserved'
     if (this.snapshot.draft === '' && this.attachmentIds.length === 0) {
-      this.setDraft(options.prompt)
+      if (options.prompt !== undefined) this.setDraft(options.prompt)
       return 'applied'
     }
     if (whenDraftExists === 'keep') return 'preserved'
-    this.draftEditor.appendDraft(options.prompt)
+    if (options.prompt !== undefined) this.draftEditor.appendDraft(options.prompt)
     return 'applied'
   }
 
