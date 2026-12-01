@@ -76,7 +76,9 @@ jobs:
         run: pnpm run package:desktop:linux:x64:unsigned --check
 
       - name: Build unsigned Linux x64 AppImage and run smoke tests
-        run: pnpm run package:desktop:linux:x64:unsigned
+        run: |
+          set -o pipefail
+          pnpm run package:desktop:linux:x64:unsigned 2>&1 | tee /tmp/linux-pkg.log
 
       - name: List built Linux AppImage artifacts
         run: ls -lh apps/desktop/.desktop-build/targets/linux-x64/unsigned-artifacts/*.AppImage
@@ -92,14 +94,18 @@ jobs:
       - name: Print failure diagnostics
         if: failure()
         run: |
-          for dir in apps/desktop/.desktop-build/packaging-runs/*; do
-            echo "=== $dir/events.jsonl ==="
-            cat "$dir/events.jsonl" 2>/dev/null || true
-            for log in "$dir"/*.log; do
-              echo "=== tail $log ==="
-              tail -n 60 "$log" 2>/dev/null || true
+          {
+            echo "## Linux Packaging Failure Tail"
+            echo '```text'
+            tail -n 120 /tmp/linux-pkg.log 2>/dev/null || true
+            echo '```'
+            for dir in apps/desktop/.desktop-build/packaging-runs/*; do
+              echo "### $(basename "$dir") events.jsonl"
+              echo '```json'
+              tail -n 40 "$dir/events.jsonl" 2>/dev/null || true
+              echo '```'
             done
-          done
+          } | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Upload packaging diagnostics on failure
         if: failure()
