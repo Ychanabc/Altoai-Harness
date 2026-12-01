@@ -257,7 +257,7 @@ it.each([
 
 it('reloads a site catalog on same-token grant updates without retaining old group models', async () => {
   let id = 'group-a'
-  const fetcher = vi.fn(() => Promise.resolve(new Response(JSON.stringify({ success: true, data: [
+  const fetcher = vi.fn((_input: string | URL) => Promise.resolve(new Response(JSON.stringify({ success: true, data: [
     { id, supported_endpoint_types: ['anthropic'] },
   ] }))))
   vi.stubGlobal('fetch', fetcher)
