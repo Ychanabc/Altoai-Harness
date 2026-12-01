@@ -1,0 +1,82 @@
+name: Package Desktop · Linux Unsigned (Cloud)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/linux-unsigned-cloud.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: linux-unsigned-cloud-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  DSH_TELEMETRY_DISABLED: '1'
+  DSH_GATE_CONCURRENCY: '1'
+  RAYON_NUM_THREADS: '2'
+
+jobs:
+  package-linux-x64:
+    name: Linux x64 (unsigned AppImage)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+          clean: true
+
+      - name: Install native Linux build tools
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq musl-tools
+
+      - uses: pnpm/action-setup@v5.0.0
+        with:
+          dest: ${{ runner.temp }}/setup-pnpm-${{ github.run_id }}-${{ github.run_attempt }}
+
+      - uses: actions/setup-node@v7.0.0
+        with:
+          node-version: '24'
+          cache: pnpm
+
+      - name: Install locked dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Configure Altoai site branding for Linux packaging
+        run: cp .env.site-linux.example apps/desktop/.env.linux
+
+      - name: Check packaging configuration and toolchain
+        run: pnpm run package:desktop:linux:x64:unsigned --check
+
+      - name: Build unsigned Linux x64 AppImage and run smoke tests
+        run: pnpm run package:desktop:linux:x64:unsigned
+
+      - name: List built Linux AppImage artifacts
+        run: ls -lh apps/desktop/.desktop-build/targets/linux-x64/unsigned-artifacts/*.AppImage
+
+      - name: Upload Linux x64 AppImage artifact
+        uses: actions/upload-artifact@v7.0.1
+        with:
+          name: altoaih-linux-x64-unsigned
+          path: apps/desktop/.desktop-build/targets/linux-x64/unsigned-artifacts/*.AppImage
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Upload packaging diagnostics on failure
+        if: failure()
+        continue-on-error: true
+        uses: actions/upload-artifact@v7.0.1
+        with:
+          name: altoaih-linux-x64-logs-${{ github.run_id }}
+          include-hidden-files: true
+          path: apps/desktop/.desktop-build/packaging-runs/
+          if-no-files-found: ignore
+          retention-days: 7

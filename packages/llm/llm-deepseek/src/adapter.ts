@@ -109,7 +109,8 @@ export class DeepSeekAdapter<C extends Connection = Connection> extends LlmAdapt
         baseURL: connection.baseURL, headers: auth.headers,
       },
       connection.filePolicy, live, activity)
-      let inline = false
+      // Site relays generally do not implement the Anthropic Files API beta, so send standard inline base64 images directly.
+      let inline = connection.models.find(entry => entry.id === options.model)?.siteMessages === true
       while (true) {
         live.throwIfAborted()
         files.beginAttempt()

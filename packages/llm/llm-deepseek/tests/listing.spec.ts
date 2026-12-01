@@ -4,7 +4,7 @@ import type { IncomingMessage, Server, ServerResponse } from 'node:http'
 import { afterEach, describe, expect, it } from 'vitest'
 import { APP_IDENTITY } from '@deepseek-ai/dsh-llm'
 import { deadline } from '@deepseek-ai/dsh-timeout'
-import { LISTING_TIMEOUT, MAX_BADGE_TEXT_LENGTH, parseModelListing, requestModelListing } from '../src/listing.ts'
+import { applySiteVisionFlags, LISTING_TIMEOUT, MAX_BADGE_TEXT_LENGTH, parseModelListing, requestModelListing } from '../src/listing.ts'
 import type { ListedCapabilities } from '../src/listing.ts'
 
 /** The listing the service returned to an account token on 2026-09-24. */
@@ -295,5 +295,31 @@ it('accepts catalog-declared OpenAI or Anthropic endpoint metadata regardless of
     ['dual-reasoner', ['anthropic-messages', ['off', 'medium']]],
     ['dual-unrecognized', ['openai-responses', undefined]],
     ['undeclared', false],
+  ])
+})
+
+it('parses site vision toggles and applies fallback pricing flags without overriding explicit model declarations', () => {
+  const initial = parseModelListing({ data: [
+    { id: 'vision-on', supported_endpoint_types: ['anthropic'], support_vision: true },
+    { id: 'vision-off', supported_endpoint_types: ['openai-response'], support_vision: false },
+    { id: 'modalities-vision', supported_endpoint_types: ['openai'], input_modalities: ['text', 'image'] },
+    { id: 'undeclared-vision', supported_endpoint_types: ['openai-response'] },
+    { id: 'undeclared-text', supported_endpoint_types: ['anthropic'] },
+  ] }, 'site')
+  const enriched = applySiteVisionFlags(initial, new Map([
+    ['vision-off', true],
+    ['undeclared-vision', true],
+    ['undeclared-text', false],
+  ]))
+  const modalities = enriched.entries.map(entry => [
+    entry.id,
+    entry.capabilities.usable ? entry.capabilities.facts.inputModalities : [],
+  ])
+  expect(modalities).toEqual([
+    ['vision-on', ['text', 'image']],
+    ['vision-off', ['text']],
+    ['modalities-vision', ['text', 'image']],
+    ['undeclared-vision', ['text', 'image']],
+    ['undeclared-text', ['text']],
   ])
 })

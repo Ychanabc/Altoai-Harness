@@ -13,6 +13,7 @@ on:
     branches: [main]
     paths:
       - '.github/workflows/macos-unsigned-cloud.yml'
+      - 'package.json'
 
 permissions:
   contents: read

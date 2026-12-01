@@ -6,8 +6,8 @@ import { PiAiAdapter, authInjectionFrom, resolveProfiles } from '@deepseek-ai/ds
 import type { DeepSeekAuthorization } from '@deepseek-ai/dsh-deepseek-auth'
 import { launchEnvironmentOf } from '@deepseek-ai/dsh-launch-environment'
 import {
-  catalogModelInfo, createModelListingCache, refuseListedModel, registerDeepSeekProvider, requestModelListing,
-  resolveAdapterOptions, resolveListedCatalog,
+  applySiteVisionFlags, catalogModelInfo, createModelListingCache, refuseListedModel, registerDeepSeekProvider,
+  requestModelListing, resolveAdapterOptions, resolveHostImageAttachments, resolveListedCatalog,
 } from '@deepseek-ai/dsh-llm-deepseek'
 import type { DeepSeekRequestAuth, ListedCatalog, ListingView, ModelListing, ResolvedDeepSeekOptions } from '@deepseek-ai/dsh-llm-deepseek'
 import { cancelAccountTasks, installAccountTaskCancellation } from './account-tasks.ts'
@@ -87,13 +87,54 @@ export function apply(ctx: Context, config: Config): void {
       : 'Sign in to DeepSeek to use the account provider. The request destination must allow account authentication.',
     'ACCOUNT_SIGN_IN_REQUIRED',
   )
+  const enrichSiteVisionFromPricing = async (url: string, listing: ModelListing, signal: AbortSignal): Promise<ModelListing> => {
+    const needsPricing = listing.entries.some(
+      row => row.capabilities.usable && row.capabilities.facts.visionDeclared !== true,
+    )
+    if (!needsPricing) return listing
+    try {
+      const pricingUrl = new URL('/api/pricing', new URL(url).origin).href
+      const response = await fetch(pricingUrl, {
+        method: 'GET',
+        redirect: 'error',
+        signal,
+        headers: { accept: 'application/json' },
+      })
+      if (!response.ok) return listing
+      const body: unknown = await response.json()
+      const rows = typeof body === 'object' && body !== null && 'data' in body && Array.isArray(body.data)
+        ? body.data as readonly unknown[]
+        : undefined
+      if (rows === undefined) return listing
+      const visionByModel = new Map<string, boolean>()
+      for (const item of rows) {
+        if (typeof item !== 'object' || item === null) continue
+        const record = item as Readonly<Record<string, unknown>>
+        const id = typeof record.model_name === 'string' && record.model_name.length > 0
+          ? record.model_name
+          : typeof record.id === 'string' && record.id.length > 0
+            ? record.id
+            : undefined
+        if (id === undefined) continue
+        if (typeof record.support_vision === 'boolean') visionByModel.set(id, record.support_vision)
+        else if (typeof record.supports_vision === 'boolean') visionByModel.set(id, record.supports_vision)
+      }
+      return applySiteVisionFlags(listing, visionByModel)
+    } catch (_pricingUnavailable) {
+      // Pricing metadata is optional fallback enrichment; retain the /v1/models listing on any error.
+      return listing
+    }
+  }
   const catalog = createModelListingCache(ctx, name, PROVIDER, {
     retainOnError: settings().catalogProtocol !== 'site',
     settings: () => settings().catalog,
     credential: async url => (await requestCredential(settings().protocol.baseURL, url))?.headers,
     load: async (url, headers, signal) => {
       const format = settings().catalogProtocol
-      try { return await requestModelListing(url, headers, signal, format) }
+      try {
+        const listing = await requestModelListing(url, headers, signal, format)
+        return format === 'site' ? await enrichSiteVisionFromPricing(url, listing, signal) : listing
+      }
       catch (error) {
         if (format !== 'site' || !(error instanceof LlmError) || error.failure.status !== 401) throw error
         throw new LlmError('The site rejected authentication for its model catalog (HTTP 401). Sign out and sign in again, then retry with an Official site model.',
@@ -173,6 +214,7 @@ export function apply(ctx: Context, config: Config): void {
       },
     })
   }
+  const imageAttachments = resolveHostImageAttachments(ctx)
   const responseAdapter = new PiAiAdapter({
     profiles: responseProfiles,
     resolveApiKey: async () => {
@@ -186,6 +228,7 @@ export function apply(ctx: Context, config: Config): void {
       return value.slice('Bearer '.length)
     },
     auth: authInjectionFrom(ctx),
+    ...imageAttachments,
     authFailureMessage: () => 'The Official site model rejected the OpenAI Responses route (HTTP 401 or 403). Your site sign-in is unchanged; choose another Official site model or ask the site operator to enable this model route.',
   })
   const ownsResponses = (model: string): boolean =>

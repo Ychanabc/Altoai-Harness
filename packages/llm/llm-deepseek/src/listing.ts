@@ -40,6 +40,8 @@ export interface ListedFacts {
   readonly protocol?: 'anthropic-messages' | 'openai-responses'
   /** Accepted request modalities this build sends. */
   readonly inputModalities: readonly ModelModality[]
+  /** Whether the listing entry explicitly declared image/vision capability. */
+  readonly visionDeclared?: boolean
   /** Explicit Messages reasoning levels from a site listing. */
   readonly messagesReasoningEfforts?: readonly MessagesReasoningEffort[]
   /** Client-owned reasoning levels for the site Responses route. */
@@ -101,6 +103,66 @@ function knownModalities(value: unknown): ModelModality[] | undefined {
   const listed: readonly unknown[] = value
   return LISTED_MODALITIES.filter(modality => listed.includes(modality))
     .toSorted((left, right) => listed.indexOf(left) - listed.indexOf(right))
+}
+
+/** Resolve site image/vision capability from `/v1/models` fields (`input_modalities`, `support_vision`, etc.). */
+function siteVisionOf(entry: Fields): { readonly inputModalities: readonly ModelModality[]; readonly visionDeclared: boolean } {
+  const modalities = knownModalities(entry.input_modalities)
+  if (modalities !== undefined && modalities.length > 0) {
+    return { inputModalities: modalities, visionDeclared: true }
+  }
+  const capabilities = fieldsOf(entry.capabilities)
+  const apiCapabilities = fieldsOf(entry.api_capabilities)
+  const flag = [
+    entry.support_vision,
+    entry.supports_vision,
+    entry.vision,
+    entry.support_image,
+    entry.supports_image,
+    entry.image_input,
+    capabilities?.vision,
+    capabilities?.image,
+    capabilities?.image_input,
+    apiCapabilities?.vision,
+  ].find((value): value is boolean => typeof value === 'boolean')
+  if (flag !== undefined) {
+    return { inputModalities: flag ? ['text', 'image'] : ['text'], visionDeclared: true }
+  }
+  return { inputModalities: ['text'], visionDeclared: false }
+}
+
+/**
+ * Enrich site listing entries whose `/v1/models` row omitted explicit vision flags using a model-to-boolean map
+ * (for example from the site's `/api/pricing` `support_vision` field). Entries that already declared vision in
+ * `/v1/models` keep their authoritative declaration.
+ * @param listing - decoded site model listing.
+ * @param visionByModel - map of model id to whether image input is enabled.
+ * @returns listing with updated `inputModalities` for matching entries.
+ */
+export function applySiteVisionFlags(
+  listing: ModelListing,
+  visionByModel: ReadonlyMap<string, boolean>,
+): ModelListing {
+  if (visionByModel.size === 0) return listing
+  return {
+    ...listing,
+    entries: listing.entries.map((entry) => {
+      if (!entry.capabilities.usable || entry.capabilities.facts.visionDeclared === true) return entry
+      const enabled = visionByModel.get(entry.id)
+      if (enabled === undefined) return entry
+      return {
+        ...entry,
+        capabilities: {
+          usable: true,
+          facts: {
+            ...entry.capabilities.facts,
+            inputModalities: enabled ? ['text', 'image'] : ['text'],
+            visionDeclared: true,
+          },
+        },
+      }
+    }),
+  }
 }
 
 /** A declared capacity: `undefined` when absent, `false` when not a positive safe integer. */
@@ -235,6 +297,7 @@ export function parseModelListing(body: unknown, format: 'deepseek' | 'site' = '
       : undefined
     const messages = endpoints?.includes('anthropic') === true
     const openai = endpoints?.includes('openai-response') === true || endpoints?.includes('openai') === true
+    const siteVision = format === 'site' ? siteVisionOf(entry) : undefined
     entries.push({
       id,
       ...typeof entry.name === 'string' && entry.name.length > 0 ? { name: entry.name } : {},
@@ -244,12 +307,17 @@ export function parseModelListing(body: unknown, format: 'deepseek' | 'site' = '
           ? { usable: false, reason: 'declares no supported_endpoint_types' }
           : messages && (!openai || efforts.length > 0)
             ? { usable: true, facts: {
-              protocol: 'anthropic-messages', inputModalities: ['text'], systemPromptUpdate: 'leading-only', toolUpdate: 'leading-only',
+              protocol: 'anthropic-messages',
+              inputModalities: siteVision?.inputModalities ?? ['text'],
+              ...siteVision?.visionDeclared === true ? { visionDeclared: true } : {},
+              systemPromptUpdate: 'leading-only', toolUpdate: 'leading-only',
               ...efforts.length === 0 ? {} : { messagesReasoningEfforts: efforts },
             } }
             : openai
               ? { usable: true, facts: {
-                protocol: 'openai-responses', inputModalities: ['text'],
+                protocol: 'openai-responses',
+                inputModalities: siteVision?.inputModalities ?? ['text'],
+                ...siteVision?.visionDeclared === true ? { visionDeclared: true } : {},
                 responsesReasoningEfforts: SITE_RESPONSES_EFFORTS,
               } }
               : { usable: false, reason: 'declares neither an OpenAI nor Anthropic endpoint' }

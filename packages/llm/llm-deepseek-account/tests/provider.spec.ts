@@ -270,5 +270,43 @@ it('reloads a site catalog on same-token grant updates without retaining old gro
   expect((await ctx.llm.listModels('deepseek-account')).map(model => model.id)).toEqual(['group-b'])
   await expect(ctx.llm.prepareCall({ provider: 'deepseek-account', model: 'group-a' }))
     .rejects.toMatchObject({ code: 'MODEL_UNSUPPORTED' })
-  expect(fetcher).toHaveBeenCalledTimes(2)
+  expect(fetcher.mock.calls.filter(([input]) => String(input).endsWith('/v1/models'))).toHaveLength(2)
+})
+
+it('enables and disables site model image input from /v1/models or /api/pricing vision flags', async () => {
+  let pricingVision = true
+  vi.stubGlobal('fetch', vi.fn((input: string | URL) => {
+    const pathname = new URL(String(input)).pathname
+    if (pathname === '/v1/models') {
+      return Promise.resolve(new Response(JSON.stringify({ success: true, data: [
+        { id: 'explicit-on', supported_endpoint_types: ['anthropic'], support_vision: true },
+        { id: 'explicit-off', supported_endpoint_types: ['openai-response'], support_vision: false },
+        { id: 'pricing-driven', supported_endpoint_types: ['openai-response'] },
+      ] })))
+    }
+    if (pathname === '/api/pricing') {
+      return Promise.resolve(new Response(JSON.stringify({ success: true, data: [
+        { model_name: 'explicit-off', support_vision: true },
+        { model_name: 'pricing-driven', support_vision: pricingVision },
+      ] })))
+    }
+    return Promise.resolve(new Response('not found', { status: 404 }))
+  }))
+  const ctx = await host('https://site.invalid')
+  await ctx.plugin(DeepSeekAuth)
+  await ctx.plugin(Account, { baseURL: 'https://site.invalid', catalogProtocol: 'site' })
+  const first = await ctx.llm.listModels('deepseek-account')
+  expect(first.map(model => [model.id, model.inputModalities])).toEqual([
+    ['explicit-on', ['text', 'image']],
+    ['explicit-off', ['text']],
+    ['pricing-driven', ['text', 'image']],
+  ])
+  pricingVision = false
+  ctx.emit('credentials/record-updated', brandString<CredentialKey>('deepseek-account-platform/default'))
+  const second = await ctx.llm.listModels('deepseek-account')
+  expect(second.map(model => [model.id, model.inputModalities])).toEqual([
+    ['explicit-on', ['text', 'image']],
+    ['explicit-off', ['text']],
+    ['pricing-driven', ['text']],
+  ])
 })
