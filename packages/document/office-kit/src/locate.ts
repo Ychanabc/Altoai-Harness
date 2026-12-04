@@ -60,9 +60,11 @@ export function createEnginePackageResolver(kitEntry: string | URL): EnginePacka
       manifest = fromKit.resolve(`${name}/package.json`)
     } catch (error) {
       if (error instanceof Error && 'code' in error && error.code === 'MODULE_NOT_FOUND') {
-        const installed = (fromKit.resolve.paths(name) ?? []).some(directory =>
-          lstatSync(join(directory, name), { throwIfNoEntry: false }) !== undefined,
-        )
+        const installed = (fromKit.resolve.paths(name) ?? []).some((directory) => {
+          // Electron's ASAR fs wrapper returns null (not undefined) for missing entries when throwIfNoEntry is false.
+          const entry: unknown = lstatSync(join(directory, name), { throwIfNoEntry: false })
+          return entry !== undefined && entry !== null
+        })
         if (installed) throw new Error(`Installed LibreOfficeKit package is incomplete: ${name}. Reinstall the package.`, { cause: error })
       }
       throw error
